@@ -17,6 +17,7 @@ class Element {
   getBoundingClientRect(){return {width:320,height:240};}
   getContext(){return new Proxy({},{get:(_,key)=>key==='measureText'?()=>({width:0}):()=>{},set:()=>true});}
   setPointerCapture(){}
+  focus(){this.focused=true;}
   remove(){}
   click(){this.onclick?.();}
 }
@@ -29,8 +30,12 @@ function data(){
   const id=createHash('sha256').update(JSON.stringify(report)).digest('hex');
   return {plan,inspectionText:JSON.stringify({id,...report}),inspectionId:id};
 }
-async function studio({search='?readonly=1',inspectionStatus=200,planStatus=200,inspectionText}={}){
-  const fixture=data(),els=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
+async function studio({search='?readonly=1',inspectionStatus=200,planStatus=200,inspectionText,native=false}={}){
+  const fixture=native ? {
+    plan:JSON.parse(readFileSync(new URL('./fixtures/native-inspection.json',import.meta.url),'utf8')).plan,
+    inspectionText:readFileSync(new URL('./fixtures/native-inspection-canonical.json',import.meta.url),'utf8'),
+  } : data();
+  const els=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
   els.get('notice').hidden=true;els.get('workflow').hidden=true;els.get('snapshot-mode').hidden=true;
   const buttons=(key,values)=>values.map(value=>{const el=new Element('button');el.dataset[key]=value;return el;});
   const lists={'[data-geometry]':buttons('geometry',['merged','left','right']),'[data-view]':buttons('view',['base','left','right','result']),'[data-filter]':buttons('filter',['all','conflict','vertex','uv','material']),'.mesh-card':buttons('state',['base','left','right','result']),'.open-files .file-button':[new Element('label'),new Element('label')]};
@@ -107,4 +112,45 @@ test('ordinary editable studio retains choices, imports, staleness and export',a
   assert.equal(reads,1);assert.deepEqual(ui.app.state().choices,{});
   await ui.els.get('open-inspection').onchange({target:{files:[{size:1,text:async()=>{reads++;return ui.fixture.inspectionText;}}],value:'i.json'}});
   assert.equal(reads,2);assert.deepEqual(ui.app.state().choices,{'vertex:1':'left'});
+});
+
+test('isolate, compare branch and step a recorded native pair in a fixed snapshot',async()=>{
+  const ui=await studio({native:true});
+  const get=id=>ui.els.get(id);
+  assert.equal(get('pair-number').textContent,'1 / 20');
+  assert.equal(get('pair-before').disabled,true);
+  get('isolate').onclick();
+  assert.equal(get('isolate').attributes['aria-pressed'],'true');
+  get('pair-after').onclick();
+  assert.equal(get('pair-number').textContent,'2 / 20');
+  ui.lists['[data-geometry]'][1].onclick();
+  assert.equal(get('pair-state-result').textContent,'separated');
+  ui.lists['[data-geometry]'][0].onclick();
+  assert.equal(get('pair-state-result').textContent,'crossing');
+  assert.match(get('pair-history-summary').textContent,/White marks/);
+  get('pair-before').onclick();
+  assert.equal(get('pair-number').textContent,'1 / 20');
+  const yaw=ui.app.state().yaw;
+  get('mesh-result').onkeydown({key:'ArrowRight',preventDefault(){}});
+  assert.notEqual(ui.app.state().yaw,yaw);
+  assert.equal(get('export-decisions').disabled,true);
+});
+
+test('a delayed plan cannot displace a newer file or a new choice',async()=>{
+  const ui=await studio({search:''});
+  const upload=file=>ui.els.get('open-plan').onchange({target:{files:[file]}});
+  let finish;
+  const delayed=()=>upload({size:1,text:()=>new Promise(resolve=>{finish=resolve;})});
+  const prior=delayed();
+  const plan=structuredClone(ui.fixture.plan);
+  plan.id='d'.repeat(64);
+  await upload({size:1,text:async()=>JSON.stringify(plan)});
+  finish(JSON.stringify(ui.fixture.plan));await prior;
+  assert.equal(ui.app.state().planId,plan.id);
+  const waiting=delayed();
+  choices(ui)[1].onclick();
+  finish(JSON.stringify(ui.fixture.plan));await waiting;
+  assert.equal(ui.app.state().planId,plan.id);
+  assert.equal(ui.app.state().choices['vertex:1'],'left');
+  assert.equal(choices(ui)[1].focused,true);
 });

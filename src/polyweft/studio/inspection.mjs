@@ -53,20 +53,40 @@ export function validateInspection(r,p) {
     require(Array.isArray(g.triangles)&&g.triangles.length<=80000,'native triangle bounds');
     require(typeof g.complete==='boolean'&&count(g.triangle_count)&&g.triangles.length<=g.triangle_count&&(!g.complete||g.triangle_count===g.triangles.length),'native capture coverage');
     if(r.complete)require(g.complete,'complete report has partial native capture');
-    const cornerOrder=snapshot.guards?.corner_order,offsets=[];
-    let offset=0;for(const f of g.faces){offsets.push(offset);offset+=f.length;}
+    const order=snapshot.guards?.corner_order, parent=new Map(), edges=new Set(), boundary=[];
+    require(Array.isArray(order) && order.length===g.faces.reduce((n,f)=>n+f.length,0),'native corner order');
+    let offset=0;
+    for (const [face,ids] of g.faces.entries()) {
+      for (const [k,vertex] of ids.entries()) {
+        const corner=order[offset+k], next=order[offset+(k+1)%ids.length];
+        require(Number.isSafeInteger(corner) && corner>0 && !parent.has(corner),'unique polygon corners');
+        parent.set(corner,{face,vertex});
+        boundary.push(corner+':'+next);
+      }
+      offset+=ids.length;
+    }
     const faceCounts=new Array(g.faces.length).fill(0),seen=new Set();
     for(const t of g.triangles) {
       require(t&&count(t.face)&&t.face<g.faces.length&&Array.isArray(t.vertices)&&t.vertices.length===3&&Array.isArray(t.corners)&&t.corners.length===3,'native triangle');
+      require(new Set(t.corners).size===3,'distinct triangle corners');
       for(let i=0;i<3;i++) {
-        const face=g.faces[t.face];
-        require(face.includes(t.vertices[i])&&Number.isSafeInteger(t.corners[i])&&t.corners[i]>0,'triangle membership');
-        if(cornerOrder)require(face.some((id,j)=>id===t.vertices[i]&&cornerOrder[offsets[t.face]+j]===t.corners[i]),'triangle corner correspondence');
+        const owner=parent.get(t.corners[i]);
+        require(owner && owner.face===t.face && owner.vertex===t.vertices[i],'triangle corner correspondence');
+        const edge=t.corners[i]+':'+t.corners[(i+1)%3];
+        require(!edges.has(edge),'duplicate directed tessellation edge');
+        edges.add(edge);
       }
       const signature=t.face+':'+[...t.corners].sort((a,b)=>a-b).join(',');
       require(!seen.has(signature),'duplicate native triangle');seen.add(signature);faceCounts[t.face]++;
     }
-    if(r.complete)require(faceCounts.every((n,i)=>n===g.faces[i].length-2),'complete report omitted a face surface');
+    if(r.complete) {
+      require(faceCounts.every((n,i)=>n===g.faces[i].length-2),'complete report omitted a face surface');
+      for(const edge of boundary)require(edges.delete(edge),'missing polygon boundary edge');
+      for(const edge of edges){
+        const [a,b]=edge.split(':');
+        require(edges.has(b+':'+a),'unpaired diagonal');
+      }
+    }
     exactUpperBound+=g.triangles.length*(g.triangles.length-1)/2-faceCounts.reduce((n,x)=>n+x*(x-1)/2,0);
     const s=r.summaries?.[side];
     require(s&&['crossings','coplanar_overlaps','contacts'].every(k=>count(s[k]))&&Array.isArray(s.unknown_faces)&&s.unknown_faces.length<=g.faces.length&&s.unknown_faces.every(i=>count(i)&&i<g.faces.length),'state counts');
@@ -79,18 +99,27 @@ export function validateInspection(r,p) {
   if(r.complete)require(r.summaries.merged.crossings+r.summaries.merged.coplanar_overlaps===r.findings.length,'complete report omitted interference findings');
   const changes=new Map(p.changes.filter(c=>c.domain==='vertex').map(c=>[c.key,c]));
   let provenanceCount=0;
+  const retained=new Set();
   for(const finding of r.findings) {
     require(finding&&Array.isArray(finding.faces)&&finding.faces.length===2&&finding.faces[0]<finding.faces[1]&&finding.faces.every(i=>count(i)&&i<r.geometry.merged.faces.length),'witness faces');
+    const key=finding.faces.join(':');
+    require(!retained.has(key),'duplicate face pair');
+    retained.add(key);
     require(['merge-only','prior-interference','prior-contact','uncertain-history'].includes(finding.classification),'classification');
     for(const side of states) {
       const h=finding.history?.[side],g=r.geometry[side];
       require(h&&kinds.has(h.kind)&&Array.isArray(h.witnesses)&&h.witnesses.length<=64,'pair history');
+      if (r.complete)require(h.kind!=='unknown' && h.complete===true,'incomplete pair history');
+      if (interference.has(h.kind) || h.kind==='contact')require(h.witnesses.some(w=>w?.kind===h.kind),'missing witness for pair classification');
       for(const w of h.witnesses) {
         require(Array.isArray(w.triangles)&&w.triangles.length===2&&w.triangles.every((i,j)=>count(i)&&i<g.triangles.length&&g.triangles[i].face===finding.faces[j]),'witness triangle identity');
-        require(Array.isArray(w.points)&&w.points.length<=8&&w.points.every(point=>Array.isArray(point)&&point.length===3&&point.every(x=>typeof x==='string'&&x.length<=2048&&/^-?\d+(?:\/[1-9]\d*)?$/.test(x))),'exact witness coordinates');
+        require(['contact','crossing','coplanar-overlap'].includes(w.kind) && Array.isArray(w.points)&&w.points.length>=(w.kind==='contact'?1:w.kind==='crossing'?2:3)&&w.points.length<=8&&w.points.every(point=>Array.isArray(point)&&point.length===3&&point.every(x=>typeof x==='string'&&x.length<=2048&&/^-?\d+(?:\/[1-9]\d*)?$/.test(x))),'exact witness coordinates');
       }
     }
-    if(finding.classification==='merge-only')require(interference.has(finding.history.merged.kind)&&['base','left','right'].every(s=>['separated','adjacent-boundary'].includes(finding.history[s].kind)),'merge-only history');
+    const history=states.slice(0,3).map(side=>finding.history[side].kind);
+    const classification = history.some(k=>interference.has(k))?'prior-interference':
+      history.includes('unknown')?'uncertain-history':history.includes('contact')?'prior-contact':'merge-only';
+    require(interference.has(finding.history.merged.kind) && finding.classification===classification,'pair classification');
     require(Array.isArray(finding.provenance)&&finding.provenance.length<=100000,'provenance bounds');
     provenanceCount+=finding.provenance.length;
     for(const v of finding.provenance) {
@@ -112,4 +141,19 @@ export function inspectionStatus(r) {
   const introduced=r.findings.filter(f=>f.classification==='merge-only').length;
   if(!r.complete)return `Inspection incomplete · ${introduced} retained merge-only pairs`;
   return introduced?`${introduced} retained pairs interfere only after this merge`:'No merge-only interference observed in these native triangles';
+}
+
+
+// The report retains exact rational strings. Only the display projection is
+// floating point. Select a witness for the actual classification, even when
+// an earlier native triangle supplied a less informative contact.
+export function witnessPoints(history) {
+  const witness=history?.witnesses.find(w=>w.kind===history.kind);
+  if (!witness) return [];
+  return witness.points.map(point=>point.map(value=>{
+    const [n,d='1']=value.split('/');
+    const x=Number(n), y=Number(d);
+    if (Number.isFinite(x) && Number.isFinite(y)) return x/y;
+    return Number((BigInt(n)<<160n)/BigInt(d))/2**160;
+  }));
 }

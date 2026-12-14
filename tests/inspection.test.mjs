@@ -65,3 +65,28 @@ test('browser verifies original native report bytes and rejects edited or reform
   await assert.rejects(parseInspectionText(JSON.stringify(JSON.parse(raw),null,2)),/original/);
   await assert.rejects(parseInspectionText(raw.replace(/"id":"[a-f0-9]{64}",/,'')),/checksum/);
 });
+
+test('complete quadrilateral coverage cannot omit a boundary or reuse an edge',()=>{
+  for(const ids of [[1,2,3],[2,4,1],[2,4,3]]){
+    const {p,r}=fixture();
+    r.geometry.merged.triangles[1]={face:0,vertices:ids,corners:ids};
+    assert.throws(()=>validateInspection(r,p));
+  }
+});
+
+test('display uses a witness for the actual classification in the shared camera',async()=>{
+  const {witnessPoints}=await import('../src/polyweft/studio/inspection.mjs');
+  const {plan,inspection}=JSON.parse(readFileSync(new URL('./fixtures/native-inspection.json',import.meta.url),'utf8'));
+  const g=inspection.geometry.merged;
+  const history=inspection.findings[0].history.merged;
+  const actual=witnessPoints(history);
+  assert.deepEqual(actual,[[.5,.5,-.25],[.5,.75,-.25]]);
+  history.witnesses.unshift({kind:'contact',points:[['0','0','0']]});
+  assert.deepEqual(witnessPoints(history),actual);
+  const view=projectMesh(g.vertices,g.faces,.1,.4,1,400,300,undefined,g.triangles);
+  const point=view.project(g.vertices[0].co);
+  assert.deepEqual({...point,id:g.vertices[0].id},view.points[0]);
+  assert.notDeepEqual(view.project(actual[0]),view.project(actual[1]));
+  history.witnesses=[];
+  assert.throws(()=>validateInspection(inspection,plan),/missing witness/);
+});

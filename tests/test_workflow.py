@@ -34,9 +34,10 @@ class JobTests(unittest.TestCase):
 
     def test_owned_child_is_reaped_on_cancel(self):
         started = time.monotonic()
-        control = JobControl(cancelled=lambda: time.monotonic() - started > .15)
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / "pid"
+            # Cancel a running child, independent of interpreter startup time.
+            control = JobControl(cancelled=lambda: marker.exists() and marker.stat().st_size > 0)
             script = "import os,time,pathlib;pathlib.Path(%r).write_text(str(os.getpid()));time.sleep(30)" % str(marker)
             with self.assertRaises(Cancelled):
                 control.run([sys.executable, "-c", script], timeout=10)

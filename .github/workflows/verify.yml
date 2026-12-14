@@ -75,3 +75,24 @@ jobs:
           path: native-evidence/*.zip
           retention-days: 14
           if-no-files-found: error
+      - name: Replay the native branch and inspect projected crossings
+        if: matrix.python == '3.11'
+        run: |
+          polyweft compare native-interference/inspection native-interference/demo > "$RUNNER_TEMP/compared.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["counts"]=={"added":0,"retained":20,"removed":0} and not d["changed_merged_vertices"]' "$RUNNER_TEMP/compared.json"
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.65.0 axe-core@4.12.1
+          mkdir "$RUNNER_TEMP/site"
+          cp -R native-interference/demo "$RUNNER_TEMP/site/crossing"
+          cp -R native-example/demo "$RUNNER_TEMP/site/edits"
+          python -m http.server 4482 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:4482/crossing/ -o /dev/null
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/browser.cjs
+      - name: Keep face-pair views for review
+        if: always() && matrix.python == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: polyweft-pairs
+          path: work/screens/*.png
+          retention-days: 7
