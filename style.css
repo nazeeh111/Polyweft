@@ -24,3 +24,81 @@ main{padding:20px 24px 0}.intro{margin-bottom:16px;gap:20px}.intro h1{font-size:
 
 [hidden]{display:none!important}.scope-short,.save-short{display:none}
 @media(max-width:800px){.intro p:not(.eyebrow){display:none}.intro{margin-bottom:12px}.scope{flex-wrap:nowrap;align-items:center;margin-bottom:12px;padding:9px 10px;gap:10px}.scope .scope-full,.scope .save-full{display:none}.scope .scope-short,.scope .save-short{display:inline;min-width:0;font-size:12px}.scope .scope-short{flex:1}.scope button{padding:7px 8px;font-size:12px}.scope button span{flex:none}.view-toolbar{gap:6px;margin-bottom:8px}}
+
+/* Native extension inspections have one decision owner: Blender. */
+.snapshot-mode{border:1px solid #788493;background:var(--panel);padding:12px 16px;margin-bottom:16px}.snapshot-mode strong{color:var(--accent)}.snapshot-mode p{margin:4px 0 10px;color:var(--muted);font-size:12px}.snapshot-mode dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font:11px/1.5 var(--mono)}.snapshot-mode dt{color:var(--muted)}.snapshot-mode dd{margin:0;overflow-wrap:anywhere}.readonly .file-button[aria-disabled=true]{cursor:not-allowed;opacity:.45}.readonly .file-button[aria-disabled=true] input{cursor:not-allowed}.readonly .choices button:disabled{opacity:.7}.readonly .choices button:disabled[aria-pressed=true]{opacity:1}.readonly .export button:disabled{opacity:.7}
+
+/* The pair and the four views share one camera and one scale. */
+.pair-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.pair-tools button { min-height: 36px; min-width: 38px; padding: 6px 11px; }
+#pair-number { min-width: 64px; text-align: center; color: var(--accent); font: 12px var(--mono); }
+#isolate { margin-left: 8px; font-size: 12px; }
+#orbit-help { font-size: 12px; color: var(--muted); margin: 8px 0; }
+.view-tools input[type=checkbox] { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.view-tools input[type=range] { min-height: 28px; }
+.file-button input { height: 100%; }
+button, .file-button, summary, footer a { min-height: 32px; }
+summary { cursor: pointer; }
+.locate-edit { min-height: 30px; }
+.change-values, .badge { font-size: 11px; }
+canvas:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.inspection-detail, .inspection-evidence, .scope, .snapshot-mode, #mesh-name { overflow-wrap: anywhere; }
+.inspection-evidence pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.view-toolbar, .view-tools, footer { flex-wrap: wrap; }
+.card-title span { min-width: 0; }
+@media(max-width: 800px) {
+  .view-tools { width: 100%; }
+  .view-toolbar, .inspection-controls { flex-wrap: wrap; }
+  .inspection-controls label, .inspection-controls select, .view-toolbar > span { max-width: 100%; }
+  .file-button { display: flex; align-items: center; }
+  .inspection-controls button, .pair-tools button { min-height: 40px; }
+  .open-files .file-button { padding: 8px; font-size: 12px; }
+  .pair-tools { gap: 4px; }
+  #isolate { margin-left: auto; }
+  .view-tools label.zoom { display: flex; }
+  .view-tools input[type=range] { width: 62px; }
+  .snapshot-mode dl { display: block; }
+  .snapshot-mode dd { margin-left: 0; }
+}
+@media(max-width: 440px) {
+  .inspection-counts { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .inspection-count { padding: 8px; }
+  .inspection-count span { font-size: 11px; }
+}
+@media(prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}
+.card-title span { white-space: normal; text-align: right; }
+.pair-row { display: flex; align-items: center; gap: 12px; }
+.pair-tools { flex: none; margin: 0 0 12px; }
+.pair-summary { flex: 1; }
+@media(max-width: 1100px) { .pair-row { display: block; } }
+
+#choice-differences ul { margin: 12px 0; padding: 0; list-style: none; }
+#choice-differences li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  padding: 10px;
+  background: var(--bg);
+  border-inline-start: 3px solid var(--conflict);
+}
+#choice-differences li span { flex: 1 1 145px; }
+#choice-differences button { min-height: 40px; padding: 8px 10px; }
+#choice-differences li, .changed-choice, .pair-summary {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.changed-choice { color: var(--conflict); }
+#inspection-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

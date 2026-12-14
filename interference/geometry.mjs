@@ -110,11 +110,12 @@ function tessellate(face, coordinates) {
 export function projectMesh(vertices,faces,yaw,pitch,zoom,width,height,frame=meshFrame(vertices),nativeTriangles=null) {
   const scale=Math.min(width,height)*.36*zoom/frame.radius;
   const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
-  const points=vertices.map(v=>{
-    const [x,y,z]=v.co.map((c,i)=>c-frame.center[i]);
+  function project(co){
+    const [x,y,z]=co.map((c,i)=>c-frame.center[i]);
     const rx=cy*x-sy*y,ry=sy*x+cy*y;
-    return {id:v.id,x:width/2+rx*scale,y:height/2-(cp*z-sp*ry)*scale,depth:sp*z+cp*ry};
-  });
+    return {x:width/2+rx*scale,y:height/2-(cp*z-sp*ry)*scale,depth:sp*z+cp*ry};
+  }
+  const points=vertices.map(v=>({id:v.id,...project(v.co)}));
   const byId=new Map(points.map(v=>[v.id,v]));
   const triangles=[],coordinates=new Map(vertices.map(v=>[v.id,v.co]));
   const nativeByFace=new Map();
@@ -130,5 +131,5 @@ export function projectMesh(vertices,faces,yaw,pitch,zoom,width,height,frame=mes
     }
   }
   triangles.sort((a,b)=>b.depth-a.depth);
-  return {points,triangles,omittedFaces};
+  return {points,triangles,omittedFaces,project};
 }
