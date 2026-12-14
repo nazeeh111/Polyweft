@@ -32,7 +32,8 @@
 <section class="uv-section"><div><h2>UV corners, not just vertices.</h2><p>One vertex can have multiple UV coordinates at a seam. Each corner is compared independently.</p></div><label>Layer <select id="uv-layer" aria-label="UV layer"></select></label><canvas id="uv-view" aria-label="UV comparison: ancestor gray, left coral, right cyan"></canvas><small>Ancestor <i class="swatch base"></i> · Left <i class="swatch left"></i> · Right <i class="swatch right"></i></small></section>
 </div>
 <aside class="review" aria-label="Review changes"><section id="inspection" class="inspection" aria-label="Native surface inspection" hidden>
-<div class="inspection-head"><div><h2>Surface inspection</h2><p id="inspection-status" role="status"></p></div><small id="inspection-runtime"></small></div>
+<div class="inspection-head"><div><h2>Surface inspection</h2><p id="inspection-status" role="status" tabindex="-1"></p></div><small id="inspection-runtime"></small></div>
+<div id="choice-differences" hidden></div>
 <div id="inspection-counts" class="inspection-counts"></div>
 <p id="inspection-coverage" class="inspection-coverage"></p>
 

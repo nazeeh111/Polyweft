@@ -67,6 +67,54 @@ function setInspection(r){
   if(choiceRevision===0)choices={...r.decisions.choices};
   refresh();
 }
+function choose(key,side,restore=false){
+  if(readOnly){notice(managedMessage);return;}
+  choices[key]=side;
+  choiceRevision++;
+  selected=key;
+  geometryVariant='merged';
+  refresh(restore?undefined:key);
+  if(restore)$('#inspection-status').focus();
+}
+function changedChoice(key){
+  return `${key} · recorded ${inspection.decisions.choices[key]} → current ${choices[key]||'unresolved'}`;
+}
+function renderDifferences(usable){
+  const panel=$('#choice-differences');
+  panel.replaceChildren();
+  panel.hidden=usable;
+  if(usable)return;
+  const recorded=inspection.decisions.choices;
+  const keys=Object.keys(recorded).filter(key=>recorded[key]!==choices[key]);
+  const count=keys.length+' changed '+(keys.length===1?'choice':'choices');
+  $('#status').textContent=count+' · inspection stale';
+  $('#inspection-status').textContent='Inspection stale. '+count+'. Restore the recorded choices or export and inspect again.';
+  $('#export-summary').textContent='The inspection covers different choices. Run polyweft inspect again with your new export.';
+  // Keep the differences accessible independently of search and edit filters.
+  const list=node('ul');
+  panel.append(list);
+  function append(start){
+    let first;
+    for(const key of keys.slice(start,start+20)){
+      const row=node('li');
+      const restore=node('button','Restore '+recorded[key]);
+      restore.setAttribute('aria-label','Restore '+recorded[key]+' for '+key);
+      restore.disabled=readOnly;
+      restore.onclick=()=>choose(key,recorded[key],true);
+      first??=restore;
+      row.append(node('span',changedChoice(key)),restore);
+      list.append(row);
+    }
+    if(start>0)first?.focus();
+    if(start+20<keys.length){
+      const next=node('button','Show more differences');
+      next.onclick=()=>{next.remove();append(start+20);};
+      panel.append(next);
+    }
+  }
+  append(0);
+  if(keys.length)$('#pair-history-summary').textContent=changedChoice(keys[0])+(keys.length>1?' · '+(keys.length-1)+' more changes':'');
+}
 function renderInspection(){
   const section=$('#inspection');section.hidden=!inspection;
   document.body.classList.toggle('has-inspection',!!inspection);
@@ -83,7 +131,8 @@ function renderInspection(){
     $('#export-summary').textContent='Choices are complete. Review the recorded interference and coverage before saving in Blender.';
   }
   if(usable)$('#preview-label').textContent=geometryVariant==='merged'?'Inspected configured merge':geometryVariant+' branch alone · geometry comparison';
-  $('#inspection-status').textContent=usable?inspectionStatus(inspection):'Choices changed. This recorded inspection is stale. Rerun polyweft inspect with your exported choices.';
+  if(usable)$('#inspection-status').textContent=inspectionStatus(inspection);
+  renderDifferences(usable);
   $('#inspection-runtime').textContent=`Blender ${inspection.runtime.version} · ${inspection.id.slice(0,12)}`;
   $('#inspection-counts').replaceChildren();
   for(const side of ['base','left','right','merged']){
@@ -98,7 +147,7 @@ function renderInspection(){
   selectedPair=Math.min(previous,Math.max(0,select.options.length-1));select.value=String(selectedPair);select.disabled=!usable||!inspection.findings.length;
   for(const b of document.querySelectorAll('[data-geometry]')){b.disabled=!usable;b.setAttribute('aria-pressed',String(b.dataset.geometry===geometryVariant));}
   const detail=$('#inspection-detail');detail.replaceChildren();
-  if(!usable){$('#pair-history-summary').textContent='Inspection is stale. Export choices and inspect again.';return;}
+  if(!usable)return;
   if(!inspection.findings.length){detail.append(node('p','No retained interfering face pairs. Read the coverage limits before treating this as a negative result.'));return;}
   const f=inspection.findings[selectedPair];
   $('#pair-before').disabled=selectedPair===0;
@@ -128,8 +177,10 @@ function renderChanges(focusChoice){
     const article=node('article',undefined,'change'),heading=node('div',undefined,'change-heading');
     const label=node('button',c.label||c.key);label.className='locate-edit';label.title='Locate this edit in the geometry preview';
     label.onclick=()=>{selected=c.key;if(isolate){isolate=false;renderInspection();}drawAll();};
-    const badge=node('span',c.kind==='same'?'SAME EDIT':c.kind==='conflict'?(choices[c.key]?'RESOLVED':'CHOOSE'):c.kind.toUpperCase(),`badge ${c.kind}`);
+    const changed=c.kind==='conflict' && inspection && inspection.decisions.choices[c.key]!==choices[c.key];
+    const badge=node('span',changed?'CHANGED':c.kind==='same'?'SAME EDIT':c.kind==='conflict'?(choices[c.key]?'RESOLVED':'CHOOSE'):c.kind.toUpperCase(),`badge ${c.kind}`);
     heading.append(label,badge);article.append(heading);
+    if(changed)article.append(node('p',changedChoice(c.key),'changed-choice'));
     const values=node('dl',undefined,'change-values');
     for(const side of ['base','left','right']){const dt=node('dt',side.toUpperCase(),side);const dd=node('dd',fmt(c[side]),side);values.append(dt,dd);}
     article.append(values);
@@ -141,11 +192,7 @@ function renderChanges(focusChoice){
         button.disabled=readOnly;
         if(readOnly)button.title=managedMessage;
         if(focusChoice===c.key && choices[c.key]===side)chosen=button;
-        button.onclick=()=>{
-          if(readOnly){notice(managedMessage);return;}
-          choices[c.key]=side;choiceRevision++;selected=c.key;geometryVariant='merged';
-          refresh(c.key);
-        };
+        button.onclick=()=>choose(c.key,side);
         buttons.append(button);
       }
       article.append(buttons);
