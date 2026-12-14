@@ -90,7 +90,7 @@ class NativeInterferenceTests(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assert_unchanged()
 
-    def test_native_shared_diagonals_are_contact_not_boundary(self):
+    def test_native_flat_diamonds_cross_along_both_internal_diagonals(self):
         raw = self.folder / "diagonal-raw.blend"
         script = self.folder / "make-diagonals.py"
         script.write_text(
@@ -132,8 +132,15 @@ class NativeInterferenceTests(unittest.TestCase):
                 all({1, 3} <= set(t["vertices"]) for t in triangles),
                 "This native regression requires the shared IDs to be actual tessellation diagonals",
             )
-            self.assertEqual(report["summaries"][state]["contacts"], 1)
-            self.assertEqual(report["summaries"][state]["crossings"], 0)
+            # Two flat polygons in perpendicular planes intersect along a line
+            # inside both parent faces. Each isolated triangle sees only contact.
+            self.assertEqual(report["summaries"][state]["contacts"], 0)
+            self.assertEqual(report["summaries"][state]["crossings"], 1)
+            witnesses = report["findings"][0]["history"][state]["witnesses"]
+            self.assertEqual(len(witnesses), 4)
+            for witness in witnesses:
+                self.assertEqual(witness["kind"], "crossing")
+                self.assertEqual(witness["points"], [["-1", "0", "0"], ["1", "0", "0"]])
         self.assertEqual(source_info(prepared), original)
         self.assert_unchanged()
 

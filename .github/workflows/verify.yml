@@ -81,7 +81,10 @@ jobs:
           polyweft compare native-interference/inspection native-interference/demo > "$RUNNER_TEMP/compared.json"
           python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["counts"]=={"added":0,"retained":20,"removed":0} and not d["changed_merged_vertices"]' "$RUNNER_TEMP/compared.json"
           npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.65.0 axe-core@4.12.1
+          polyweft plan native-example/{base,left,right}.blend --blender "$POLYWEFT_BLENDER" --output "$RUNNER_TEMP/tide-review"
+          polyweft inspect "$RUNNER_TEMP/tide-review" --decisions native-example/decisions.json --blender "$POLYWEFT_BLENDER" --output "$RUNNER_TEMP/tide-inspection" > "$RUNNER_TEMP/tide-report.json"
           mkdir "$RUNNER_TEMP/site"
+          python tools/build_demo.py "$RUNNER_TEMP/tide-inspection" "$RUNNER_TEMP/site/tide"
           cp -R native-interference/demo "$RUNNER_TEMP/site/crossing"
           cp -R native-example/demo "$RUNNER_TEMP/site/edits"
           python -m http.server 4482 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &

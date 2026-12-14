@@ -59,7 +59,7 @@ polyweft apply review --decisions decisions.json --output merged.blend \
   --accept-payload-scope --blender /path/to/blender
 ```
 
-Omit decisions for a conflict-free plan. Inspect again after changing choices or branch geometry. Keep the previous folder and run `polyweft compare inspected revised-inspection` before saving. Inspection neither saves a scene nor gates apply; native apply separately rechecks exact sources and payload, saves a new file and freshly reopens it. Existing outputs, changed sources, unresolved conflicts and unsupported structure are refused.
+Omit decisions for a conflict-free plan. After changing a choice, [review or restore the recorded values](docs/INTERFERENCE.md#recover-a-changed-choice) even if the edits are filtered. Inspect again after changing choices or branch geometry. Keep the previous folder and run `polyweft compare inspected revised-inspection` before saving. Inspection neither saves a scene nor gates apply; native apply separately rechecks exact sources and payload, saves a new file and freshly reopens it. Existing outputs, changed sources, unresolved conflicts and unsupported structure are refused.
 
 ## Work inside Blender · extension preview
 

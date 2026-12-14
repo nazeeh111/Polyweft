@@ -70,6 +70,32 @@ async function check(browser,width){
     const plan=JSON.parse(fs.readFileSync('native-example/demo/plan.json','utf8'));
     assert.equal(saved.plan_id,plan.id);
     assert.deepEqual(saved.choices,Object.fromEntries(plan.changes.filter(c=>c.kind==='conflict').map(c=>[c.key,'left'])));
+
+    // The second Tide view comes from a native four-state inspection
+    // using the captured decisions. Change one field and filter it away.
+    await page.goto(url+'tide/');
+    await page.locator('#inspection:visible').waitFor();
+    await page.locator('[data-filter=conflict]').press('Enter');
+    const conflicts=plan.changes.filter(c=>c.kind==='conflict');
+    assert(conflicts.length>1);
+    const index=conflicts.findIndex(c=>c.domain==='vertex');
+    assert(index>=0);
+    const key=conflicts[index].key;
+    await page.locator('.choices').nth(index).getByRole('button',{name:'Keep right'}).press('Enter');
+    await byId('search').fill('unrelated-filter');
+    assert.equal(await page.locator('.change').count(),0);
+    const differences=byId('choice-differences');
+    assert.equal(await differences.locator('li').count(),1);
+    assert.equal(await differences.locator('li span').textContent(),key+' · recorded left → current right');
+    assert(await byId('inspection-pair').isDisabled());
+    await differences.scrollIntoViewIfNeeded();
+    await page.screenshot({path:'work/screens/'+width+'-choice.png',fullPage:true});
+    await audit(page,width);
+    await differences.getByRole('button',{name:'Restore left for '+key,exact:true}).press('Enter');
+    assert(await differences.isHidden());
+    assert.equal(await page.locator('#inspection-status:focus').count(),1);
+    assert.doesNotMatch(await byId('inspection-status').textContent(),/stale/);
+    assert.equal(await byId('search').inputValue(),'unrelated-filter');
   }
   assert.deepEqual(errors,[]);
   await page.close();

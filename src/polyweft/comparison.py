@@ -1,4 +1,6 @@
 """Compare replayed polygon pairs without trusting a saved summary or opening scenes."""
+import hashlib
+import re
 from pathlib import Path
 
 from .core import canonical, load_json_file
@@ -15,7 +17,7 @@ def _paths(path):
     raise ValueError("Expected an inspection directory, inspection.json or NAME-inspection.json")
 
 
-def _replay(path):
+def _replay(path, captures):
     plan_path, report_path = _paths(path)
     plan = load_json_file(plan_path)
     report = load_json_file(report_path, DEFAULT_LIMITS["max_report_bytes"] + 1)
@@ -34,7 +36,22 @@ def _replay(path):
     if not fresh["complete"]:
         raise ValueError("Replay incomplete: " + ", ".join(fresh["incomplete_reasons"]))
     if canonical(fresh) != canonical(report):
-        raise ValueError("Inspection differs from replayed geometry, choices or evidence")
+        raise ValueError(
+            "Inspection differs from replayed geometry, choices or evidence. "
+            "Recapture both records with this version before comparing."
+        )
+    # The same Blender file and target captured by the same build must
+    # describe the same source, even across roles, paths or merge decisions.
+    target = plan["snapshots"]["base"]["guards"]["mesh_id"]
+    if not re.fullmatch("[0-9a-f]{32}", target):
+        raise ValueError("Malformed prepared target mesh identity")
+    runtime = canonical(report["runtime"])
+    for side, source in plan["sources"].items():
+        key = source["sha256"], target, runtime
+        snapshot = plan["snapshots"][side]
+        fingerprint = hashlib.sha256(canonical(snapshot)).digest()
+        if captures.setdefault(key, fingerprint) != fingerprint:
+            raise ValueError(f"Contradictory {side} snapshot for the same source digest, target and runtime")
     # Face indices are comparable only within this exact prepared ancestor.
     identity = (
         report["source_sha256"]["base"], canonical(plan["snapshots"]["base"]),
@@ -54,8 +71,9 @@ def _replay(path):
 
 def compare_inspections(before, after):
     """Return stable IDs, both statuses and changed vertex IDs, never file paths."""
-    ancestor, old, old_vertices, prior, old_kinds = _replay(before)
-    current, new, new_vertices, later, new_kinds = _replay(after)
+    captures = {}
+    ancestor, old, old_vertices, prior, old_kinds = _replay(before, captures)
+    current, new, new_vertices, later, new_kinds = _replay(after, captures)
     if ancestor != current:
         raise ValueError("Different prepared ancestor, target or native base tessellation")
     counts = {"removed": 0, "retained": 0, "added": 0}

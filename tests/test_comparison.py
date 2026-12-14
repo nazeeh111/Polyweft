@@ -24,7 +24,7 @@ def quad(second, *, tip=-1, source="a", limits=None):
         "name": "quad",
         "vertices": [{"id": i, "co": co} for i, co in enumerate(xyz, 1)],
         "faces": faces, "uv_layers": {}, "material_values": {},
-        "guards": {"mesh_id": "test", "corner_order": list(range(1, 8)), "faces": faces},
+        "guards": {"mesh_id": "a" * 32, "corner_order": list(range(1, 8)), "faces": faces},
         "observed": {},
     }
     right = copy.deepcopy(base)
@@ -51,6 +51,34 @@ def bundle(folder, name, plan, report):
     (path / "plan.json").write_bytes(canonical(plan))
     (path / "inspection.json").write_bytes(canonical(report))
     return path
+
+
+def aligned(*, split13, x=1, edge=False, fold=False):
+    """An exact intersection runs along the 1–3 diagonal or the 1–2 edge."""
+    template, report = quad([1, 3, 4])
+    square = copy.deepcopy(template["snapshots"]["base"])
+    for v, (a, z) in zip(square["vertices"][4:], [(0.25, -1), (0.75, 1), (0.25, 1)]):
+        v["co"] = [a, 0 if edge else a, z]
+    right = copy.deepcopy(square)
+    right["vertices"][2]["co"] = [x, x, 0]
+    if fold:
+        # The triangle 1,2,3 is unchanged. Its neighbor tilts away from its plane.
+        right["vertices"][3]["co"][2] = 1
+    snapshots = dict(base=square, left=square, right=right)
+    sources = {
+        k: {"path": k + ".blend", "sha256": hashlib.sha256(canonical(v)).hexdigest()}
+        for k, v in snapshots.items()
+    }
+    plan = build_plan(sources, **snapshots)
+    geometry = {}
+    for state in STATES:
+        surface = geometry[state] = copy.deepcopy(report["geometry"][state])
+        surface["vertices"] = (square if state in ("base", "left") else right)["vertices"]
+        if not split13 and state in ("right", "merged"):
+            surface["triangles"][:2] = [
+                {"face": 0, "vertices": ids, "corners": ids} for ids in ([1, 2, 4], [2, 3, 4])
+            ]
+    return plan, inspect_surfaces(plan, None, geometry, report["runtime"])
 
 
 class ComparisonTests(unittest.TestCase):
@@ -104,3 +132,114 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from replayed"):
                 compare_inspections(bad, good)
             self.assertNotEqual(load_json_file(good / "inspection.json")["id"], report["id"])
+
+    def test_planar_crossing_survives_diagonal_change_and_true_boundary_stays_contact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            before = bundle(folder, "split24", *aligned(split13=False, x=1.125))
+            after = bundle(folder, "split13", *aligned(split13=True, x=0.875))
+            comparison = compare_inspections(before, after)
+            self.assertEqual(comparison["changed_merged_vertices"], [3])
+            self.assertEqual(comparison["counts"], {"added": 0, "retained": 1, "removed": 0})
+            self.assertEqual(comparison["pairs"][0]["after"], "crossing")
+        for split13 in (False, True):
+            _, crossing = aligned(split13=split13)
+            merged = crossing["findings"][0]["history"]["merged"]
+            self.assertEqual(merged["kind"], "crossing")
+            self.assertEqual(crossing["work"]["exact_tests"], 8)
+            self.assertTrue(any(
+                witness["points"] == [["1/4", "1/4", "0"], ["1/2", "1/2", "0"]]
+                for witness in merged["witnesses"]
+            ))
+            _, touch = aligned(split13=split13, edge=True)
+            self.assertEqual(touch["summaries"]["merged"]["contacts"], 1)
+            self.assertEqual(touch["findings"], [])
+
+    def test_cache_does_not_promote_folded_diagonals_to_flat_crossings(self):
+        _, report = aligned(split13=True, fold=True)
+        self.assertEqual(report["summaries"]["base"]["crossings"], 1)
+        self.assertEqual(report["summaries"]["merged"]["contacts"], 1)
+        self.assertEqual(report["findings"], [])
+
+    def test_rebuilt_plan_cannot_override_target_face_or_vertex_identities(self):
+        for kind in ("faces", "identity", "vertex order"):
+            original = load_json_file(CASES / "revised-plan.json")
+            report = load_json_file(REVISED)
+            snapshots = original["snapshots"]
+            if kind == "faces":
+                snapshots["right"]["faces"].reverse()
+            elif kind == "identity":
+                for snapshot in snapshots.values():
+                    snapshot["guards"].pop("mesh_id")
+            else:
+                for snapshot in snapshots.values():
+                    snapshot["guards"]["vertex_order"].reverse()
+            rebuilt = build_plan(original["sources"], **snapshots)
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "identity|topology"):
+                inspect_surfaces(rebuilt, None, report["geometry"], report["runtime"])
+
+    def test_repeated_source_binds_capture_even_if_paths_move_or_roles_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = load_json_file(CASES / "crossing-plan.json")
+            original["sources"]["right"]["path"] = "other/place.blend"
+            moved = bundle(folder, "moved", original, load_json_file(CROSSING))
+            self.assertEqual(compare_inspections(CROSSING, moved)["counts"]["retained"], 20)
+            for side in ("right", "left"):
+                p = load_json_file(CASES / "revised-plan.json")
+                p["sources"]["right"]["sha256"] = original["sources"][side]["sha256"]
+                rebuilt = build_plan(p["sources"], **p["snapshots"])
+                r = load_json_file(REVISED)
+                report = inspect_surfaces(rebuilt, None, r["geometry"], r["runtime"])
+                changed = bundle(folder, side, rebuilt, report)
+                with self.subTest(role=side), self.assertRaisesRegex(ValueError, "source digest"):
+                    compare_inspections(CROSSING, changed)
+
+    def test_different_decisions_can_compare_the_same_three_sources(self):
+        plan, report = quad([1, 3, 4], tip=0)
+        snapshots = {side: copy.deepcopy(s) for side, s in plan["snapshots"].items()}
+        snapshots["left"]["vertices"][4]["co"][2] = -2
+        plan["sources"]["left"]["sha256"] = "d" * 64
+        plan = build_plan(plan["sources"], **snapshots)
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for chosen in ("left", "right"):
+                geometry = {side: copy.deepcopy(g) for side, g in report["geometry"].items()}
+                geometry["left"]["vertices"] = snapshots["left"]["vertices"]
+                geometry["merged"]["vertices"] = snapshots[chosen]["vertices"]
+                choices = {"schema": "polyweft.decisions.v1", "plan_id": plan["id"],
+                           "choices": {"vertex:5": chosen}}
+                r = inspect_surfaces(plan, choices, geometry, report["runtime"])
+                paths.append(bundle(folder, chosen, plan, r))
+            result = compare_inspections(*paths)
+            self.assertEqual(result["counts"]["removed"], 1)
+            self.assertEqual(result["pairs"][0]["after"], "contact")
+
+    def test_flat_diamonds_cross_along_two_interior_diagonals(self):
+        xyz = [(-1, 0, 0), (0, 1, 0), (1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+        vertices = [{"id": i, "co": list(point)} for i, point in enumerate(xyz, 1)]
+        faces = [[1, 2, 3, 4], [1, 5, 3, 6]]
+        snapshot = {
+            "name": "diamonds", "vertices": vertices, "faces": faces, "observed": {},
+            "guards": {"mesh_id": "0" * 32, "corner_order": list(range(1, 9)), "faces": faces},
+            "uv_layers": {}, "material_values": {},
+        }
+        sources = {k: {"sha256": "a" * 64, "path": "example.blend"} for k in STATES[:3]}
+        p = build_plan(sources, snapshot, snapshot, snapshot)
+        triangles = [
+            {"face": i // 2, "vertices": ids, "corners": corners}
+            for i, (ids, corners) in enumerate([
+                ([1, 2, 3], [1, 2, 3]), ([1, 3, 4], [1, 3, 4]),
+                ([1, 5, 3], [5, 6, 7]), ([1, 3, 6], [5, 7, 8]),
+            ])
+        ]
+        geometry = {
+            k: {"vertices": vertices, "faces": faces, "triangles": triangles,
+                "complete": True, "triangle_count": 4} for k in STATES
+        }
+        r = inspect_surfaces(p, None, geometry, {"version": "synthetic", "build_hash": "none"})
+        self.assertTrue(r["complete"])
+        self.assertEqual(r["work"]["exact_tests"], 16)
+        for state in STATES:
+            self.assertEqual(r["summaries"][state]["crossings"], 1)
+            witnesses = r["findings"][0]["history"][state]["witnesses"]
+            self.assertEqual(len(witnesses), 4)
+            self.assertEqual({w["kind"] for w in witnesses}, {"crossing"})
