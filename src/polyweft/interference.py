@@ -10,7 +10,7 @@ import itertools
 import time
 from fractions import Fraction as F
 
-from .core import canonical, resolve_decisions, verify_plan
+from .core import canonical, resolve_decisions
 from .jobs import checkpoint
 
 STATES = ("base", "left", "right", "merged")
@@ -50,19 +50,58 @@ def _limits(supplied):
     return result
 
 
-def _choices(plan, decisions):
-    resolve_decisions(plan, decisions)
-    return (
-        copy.deepcopy(decisions)
-        if decisions is not None
-        else {"schema": "polyweft.decisions.v1", "plan_id": plan["id"], "choices": {}}
-    )
+def _check_tessellation(boundary, indices, triangles, normals, interior):
+    """Check corner incidence and identify provably flat interior edges.
+
+    Oppositely directed corner edges with equally oriented parallel normals
+    have neighboring triangles in the same plane on opposite sides. A folded
+    crease, reversed sheet or actual boundary cannot pass this test.
+    """
+    edges = {}
+    for index in indices:
+        ids = triangles[index]["corners"]
+        for side, edge in enumerate(zip(ids, ids[1:] + ids[:1])):
+            if edge in edges:
+                raise ValueError("Duplicate directed native tessellation edge")
+            edges[edge] = (index, side)
+    for edge in zip(boundary, boundary[1:] + boundary[:1]):
+        if edge not in edges:
+            raise ValueError("Native tessellation omits or reverses a polygon edge")
+        del edges[edge]
+    while edges:
+        (a, b), (i, side) = edges.popitem()
+        other = edges.pop((b, a), None)
+        if other is None:
+            raise ValueError("Unpaired native tessellation diagonal")
+        j, opposite = other
+        if cross(normals[i], normals[j]) == (0, 0, 0) and dot(normals[i], normals[j]) > 0:
+            interior[i] |= 1 << side
+            interior[j] |= 1 << opposite
 
 
-def _prepare_geometry(plan, decisions, geometry, limits):
+def _check_target(snapshots):
+    base = snapshots["base"]
+    target = base["guards"].get("mesh_id")
+    if type(target) is not str or not target.strip():
+        raise ValueError("Missing prepared target mesh identity")
+    order = [v["id"] for v in base["vertices"]]
+    for side, snapshot in snapshots.items():
+        guards = snapshot["guards"]
+        if (
+            guards.get("mesh_id") != target
+            or canonical(guards.get("faces")) != canonical(snapshot["faces"])
+            or snapshot["faces"] != base["faces"]
+            or [v["id"] for v in snapshot["vertices"]] != order
+            or canonical(guards.get("vertex_order", order)) != canonical(order)
+            or canonical(guards.get("corner_order")) != canonical(base["guards"].get("corner_order"))
+        ):
+            raise ValueError(f"{side} target face or vertex order contradicts prepared topology")
+
+
+def _prepare_geometry(plan, values, geometry, limits):
     if type(geometry) is not dict or set(geometry) != set(STATES):
         raise ValueError("Inspection requires four native surface states")
-    values = resolve_decisions(plan, decisions)
+    _check_target(plan["snapshots"])
     base = plan["snapshots"]["base"]
     corners = base["guards"].get("corner_order")
     if (
@@ -100,7 +139,7 @@ def _prepare_geometry(plan, decisions, geometry, limits):
             ]
         if (
             canonical(g["vertices"]) != canonical(expected)
-            or g["faces"] != base["faces"]
+            or canonical(g["faces"]) != canonical(base["faces"])
         ):
             raise ValueError(
                 "Native surface does not match source/choice coordinates and stable face identity"
@@ -121,6 +160,8 @@ def _prepare_geometry(plan, decisions, geometry, limits):
         unknown = set()
         bounds = {}
         triangles = []
+        normals = []
+        interior = bytearray(len(g["triangles"]))
         seen = set()
         for index, triangle in enumerate(g["triangles"]):
             checkpoint()
@@ -153,7 +194,7 @@ def _prepare_geometry(plan, decisions, geometry, limits):
                 raise ValueError(
                     "Native triangle does not belong to its stable parent face/corners"
                 )
-            signature = (face, tuple(ids))
+            signature = (face, tuple(sorted(ids)))
             if signature in seen:
                 raise ValueError("Duplicate native triangle")
             seen.add(signature)
@@ -163,12 +204,21 @@ def _prepare_geometry(plan, decisions, geometry, limits):
                 unknown.add(face)
                 continue
             by_face[face].append(index)
-            if len(set(vertices)) != 3 or normal(tri) == (0, 0, 0):
+            normals.append(normal(tri))
+            if len(set(vertices)) != 3 or normals[-1] == (0, 0, 0):
                 unknown.add(face)
+        offset = 0
         for face, indices in by_face.items():
             checkpoint()
-            if len(indices) != len(base["faces"][face]) - 2:
+            size = len(base["faces"][face])
+            if len(indices) != size - 2:
                 unknown.add(face)
+            else:
+                _check_tessellation(
+                    corners[offset : offset + size],
+                    indices, g["triangles"], normals, interior,
+                )
+            offset += size
             if indices:
                 flat = [p for i in indices for p in triangles[i]]
                 bounds[face] = tuple(
@@ -178,6 +228,7 @@ def _prepare_geometry(plan, decisions, geometry, limits):
             "points": points,
             "by_face": by_face,
             "triangles": triangles,
+            "interior": interior,
             "unknown": unknown,
             "bounds": bounds,
             "boundary_edges": {
@@ -188,18 +239,19 @@ def _prepare_geometry(plan, decisions, geometry, limits):
     return prepared
 
 
-def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
+def inspect_surfaces(plan, decisions, geometry, runtime, limits=None, *, pair_kinds=None):
     """Compare stable polygon pairs across four independently tessellated states."""
-    verify_plan(plan)
     limits = _limits(limits)
-    decisions = _choices(plan, decisions)
+    values = resolve_decisions(plan, decisions)  # verifies the plan before use
+    if decisions is None:
+        decisions = {"schema": "polyweft.decisions.v1", "plan_id": plan["id"], "choices": {}}
     if (
         type(runtime) is not dict
         or set(runtime) != {"version", "build_hash"}
-        or any(type(v) is not str or len(v) > 256 for v in runtime.values())
+        or any(type(v) is not str or not v.strip() or len(v) > 256 for v in runtime.values())
     ):
         raise ValueError("Invalid native runtime identity")
-    prepared = _prepare_geometry(plan, decisions, geometry, limits)
+    prepared = _prepare_geometry(plan, values, geometry, limits)
     started = time.monotonic()
     reasons = []
     work = {
@@ -285,7 +337,7 @@ def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
         "coplanar-overlap": 4,
     }
 
-    def pair_state(state, faces):
+    def pair_state(state, faces, cache):
         p = prepared[state]
         if any(f in p["unknown"] for f in faces):
             return {"kind": "unknown", "witnesses": []}
@@ -303,14 +355,27 @@ def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
                 break
             work["exact_tests"] += 1
             ta, tb = geometry[state]["triangles"][a], geometry[state]["triangles"][b]
-            result = classify_pair(
-                p["triangles"][a],
-                p["triangles"][b],
-                ta["vertices"],
-                tb["vertices"],
-                p["boundary_edges"][ta["face"]],
-                p["boundary_edges"][tb["face"]],
+            # Count every represented comparison against the same budget.
+            # Reuse only exactly equal indexed triangles in these two parent
+            # faces. No reuse across different parent boundary rules.
+            key = (
+                tuple(ta["vertices"]), tuple(tb["vertices"]),
+                tuple(p["triangles"][a]), tuple(p["triangles"][b]),
+                p["interior"][a], p["interior"][b],
             )
+            result = cache.get(key)
+            if result is None:
+                result = classify_pair(
+                    p["triangles"][a],
+                    p["triangles"][b],
+                    ta["vertices"],
+                    tb["vertices"],
+                    p["boundary_edges"][ta["face"]],
+                    p["boundary_edges"][tb["face"]],
+                    p["interior"][a], p["interior"][b],
+                )
+                if len(cache) < 64:
+                    cache[key] = result
             if result["kind"] == "unknown":
                 uncertain = True
                 continue
@@ -359,7 +424,8 @@ def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
                 else "Inspection time limit reached"
             )
             break
-        history = {state: pair_state(state, faces) for state in STATES}
+        cache = {}
+        history = {state: pair_state(state, faces, cache) for state in STATES}
         work["inspected_polygon_pairs"] += 1
         for state, result in history.items():
             field = {
@@ -372,6 +438,8 @@ def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
                 summaries[state][field] += 1
             if result["kind"] == "unknown":
                 work["unknown_pair_states"] += 1
+        if pair_kinds is not None:
+            pair_kinds[faces] = history["merged"]["kind"]
         kinds = [history[s]["kind"] for s in STATES[:3]]
         if history["merged"]["kind"] not in {"crossing", "coplanar-overlap"}:
             continue
@@ -436,7 +504,7 @@ def inspect_surfaces(plan, decisions, geometry, runtime, limits=None):
     report = {
         "schema": "polyweft.inspection.v1",
         "plan_id": plan["id"],
-        "decisions": decisions,
+        "decisions": copy.deepcopy(decisions),
         "source_sha256": {s: plan["sources"][s]["sha256"] for s in STATES[:3]},
         "runtime": runtime,
         "scope": INTERFERENCE_SCOPE,
@@ -485,13 +553,16 @@ def normal(triangle):
     return cross(sub(triangle[1], triangle[0]), sub(triangle[2], triangle[0]))
 
 
-def inside(point, triangle, strict=False):
-    n = normal(triangle)
+def inside(point, triangle, strict=False, n=None, interior=0):
+    n = normal(triangle) if n is None else n
     signs = [
         dot(cross(sub(b, a), sub(point, a)), n)
         for a, b in zip(triangle, triangle[1:] + triangle[:1])
     ]
-    return all(x > 0 if strict else x >= 0 for x in signs)
+    return all(
+        x > 0 or (x == 0 and (not strict or interior & (1 << side)))
+        for side, x in enumerate(signs)
+    )
 
 
 def point_on_segment(point, a, b):
@@ -503,19 +574,19 @@ def point_on_segment(point, a, b):
     ) <= dot(direction, direction)
 
 
-def plane_points(edges, triangle):
+def plane_points(edges, triangle, n=None):
     """Exact edge/plane points that also lie in the other triangle."""
-    n = normal(triangle)
+    n = normal(triangle) if n is None else n
     points = set()
-    for a, b in zip(edges, edges[1:] + edges[:1]):
-        da, db = (dot(n, sub(v, triangle[0])) for v in (a, b))
-        if da == 0 and inside(a, triangle):
+    distances = [dot(n, sub(v, triangle[0])) for v in edges]
+    for i, a in enumerate(edges):
+        j = (i + 1) % 3
+        da, db = distances[i], distances[j]
+        if da == 0 and inside(a, triangle, n=n):
             points.add(a)
-        if db == 0 and inside(b, triangle):
-            points.add(b)
         if da * db < 0:
-            p = add(a, scale(sub(b, a), da / (da - db)))
-            if inside(p, triangle):
+            p = add(a, scale(sub(edges[j], a), da / (da - db)))
+            if inside(p, triangle, n=n):
                 points.add(p)
     return points
 
@@ -566,13 +637,17 @@ def _boundary_edges(vertices):
     return {frozenset((a, b)) for a, b in zip(vertices, vertices[1:] + vertices[:1])}
 
 
-def classify_pair(a, b, ids_a, ids_b, boundary_edges_a=None, boundary_edges_b=None):
+def classify_pair(
+    a, b, ids_a, ids_b, boundary_edges_a=None, boundary_edges_b=None,
+    interior_a=0, interior_b=0,
+):
     """Suppress only joins on actual shared parent boundaries, not tessellation diagonals.
 
     Standalone triangles default to their three boundary edges. Native inspection
     supplies both original polygon boundaries independently of their triangulation.
     """
-    if normal(a) == (0, 0, 0) or normal(b) == (0, 0, 0):
+    na, nb = normal(a), normal(b)
+    if na == (0, 0, 0) or nb == (0, 0, 0):
         return {"kind": "unknown", "reason": "degenerate triangle"}
     # Broad phase uses closed bounds so exact contacts are not discarded.
     if any(
@@ -582,13 +657,13 @@ def classify_pair(a, b, ids_a, ids_b, boundary_edges_a=None, boundary_edges_b=No
     ):
         return {"kind": "separated"}
     coplanar = (
-        cross(normal(a), normal(b)) == (0, 0, 0)
-        and dot(normal(a), sub(b[0], a[0])) == 0
+        cross(na, nb) == (0, 0, 0)
+        and dot(na, sub(b[0], a[0])) == 0
     )
     if coplanar:
         points, positive_area = coplanar_polygon(a, b)
     else:
-        points = plane_points(a, b) | plane_points(b, a)
+        points = plane_points(a, b, nb) | plane_points(b, a, na)
         positive_area = False
     if not points:
         return {"kind": "separated"}
@@ -615,7 +690,9 @@ def classify_pair(a, b, ids_a, ids_b, boundary_edges_a=None, boundary_edges_b=No
         midpoint = scale(add(*endpoints), F(1, 2))
         kind = (
             "crossing"
-            if inside(midpoint, a, True) and inside(midpoint, b, True)
+            if not coplanar
+            and inside(midpoint, a, True, na, interior_a)
+            and inside(midpoint, b, True, nb, interior_b)
             else "contact"
         )
     else:

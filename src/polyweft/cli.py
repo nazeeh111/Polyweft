@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .comparison import compare_inspections
 from .core import SCOPE
 from .native import apply_plan, create_plan, inspect_plan, prepare_source
 from .server import serve
@@ -18,18 +19,18 @@ def main(argv=None):
         "--version", action="version", version="Polyweft " + __version__
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    prepare = sub.add_parser("prepare")
+    prepare = sub.add_parser("prepare", help="Give a target mesh stable identities before branching")
     prepare.add_argument("source")
     prepare.add_argument("--object", required=True)
     prepare.add_argument("--output", required=True)
     prepare.add_argument("--blender", required=True)
-    plan = sub.add_parser("plan")
+    plan = sub.add_parser("plan", help="Review whole values in three saved Blender scenes")
     plan.add_argument("base")
     plan.add_argument("left")
     plan.add_argument("right")
     plan.add_argument("--output", required=True)
     plan.add_argument("--blender", required=True)
-    studio = sub.add_parser("studio")
+    studio = sub.add_parser("studio", help="Open a local browser review server")
     studio.add_argument("review")
     studio.add_argument("--port", type=int, default=0)
     inspection = sub.add_parser(
@@ -39,7 +40,14 @@ def main(argv=None):
     inspection.add_argument("--decisions")
     inspection.add_argument("--output", required=True)
     inspection.add_argument("--blender", required=True)
-    apply = sub.add_parser("apply")
+    compare = sub.add_parser(
+        "compare", help="Replay two saved inspections and list changed face pairs",
+        description="Compare complete inspection directories or NAME-inspection.json "
+                    "files with sibling NAME-plan.json. Uses stored geometry without Blender.",
+    )
+    compare.add_argument("before", help="Earlier inspection")
+    compare.add_argument("after", help="Revised inspection of the same prepared ancestor")
+    apply = sub.add_parser("apply", help="Save a new merged scene and reopen it for verification")
     apply.add_argument("review")
     apply.add_argument("--output", required=True)
     apply.add_argument("--decisions")
@@ -62,6 +70,8 @@ def main(argv=None):
                 "review": str(Path(args.output).absolute()),
                 "scope": SCOPE,
             }
+        elif args.command == "compare":
+            result = compare_inspections(args.before, args.after)
         elif args.command == "studio":
             if not 0 <= args.port <= 65535:
                 raise ValueError("Port must be 0..65535")

@@ -2,7 +2,7 @@
 
 **Both branches had separated surfaces. Their merge crossed.** On the prepared Blender mesh below, two independent edits merged without a value conflict but created **20 crossing face pairs**. Changing the right branch’s translation from **−3 X to −1 X** brought the count to **0** on the inspected target faces. The revised Blender file was saved and reopened.
 
-[Try the crossing case in your browser](https://nazeeh111.github.io/Polyweft/interference/) · [Download the Blender extension preview](https://github.com/nazeeh111/Polyweft/releases/download/v0.3.0-preview.1/polyweft-0.3.0.zip)
+[Compare both saved inspections](#check-the-revision-without-blender) · [Try the crossing case in your browser](https://nazeeh111.github.io/Polyweft/interference/) · [Download the Blender extension preview](https://github.com/nazeeh111/Polyweft/releases/download/v0.3.0-preview.1/polyweft-0.3.0.zip)
 
 <picture>
   <source media="(max-width: 650px)" srcset="docs/presentation/revision-compact.svg">
@@ -23,6 +23,21 @@ The recorded inspection used Blender 4.5.14. [Recording and source identities](d
 
 </details>
 
+## Check the revision without Blender
+
+From a checkout with Python 3.11 or newer, install into a virtual environment and replay the same two records used in the image.
+
+```sh
+python -m pip install .
+polyweft compare docs/presentation/crossing-inspection.json docs/presentation/revised-inspection.json
+```
+
+The result lists **20 removed, 0 retained, 0 added** and changed merged vertices **9–16**. The first pair, faces **0 and 18**, changed from a crossing to separation. All 20 pairs show that transition. Other revisions can remove a crossing while leaving contact. Check the individual `after` values.
+
+To find an intersection visually, open an inspection in the current studio. Select a pair and choose **Isolate pair**. The yellow and violet faces share the same camera in all four views. White points or a line mark one recorded intersection. Switch to **Left branch alone**, then **Combined**, and orbit with the arrow keys. Expand the pair history for the exact rational coordinates and the edits contributing to both faces.
+
+Comparison recomputes the represented triangle tests and checks that both records describe the same prepared ancestor. It refuses partial evidence. It does not open the Blender files, authenticate the report producer or establish physical clearance. See [the comparison contract](docs/INTERFERENCE.md#compare-revisions).
+
 ## Run the native workflow
 
 Python 3.11+ and a trusted local Blender executable are required. There are no Python runtime dependencies, accounts or model services.
@@ -35,7 +50,7 @@ polyweft plan base.blend left.blend right.blend --output review --blender /path/
 polyweft studio review --port 0
 ```
 
-In this source preview, the browser is read-only. Use the native extension panel below for whole-value choices, or supply decisions.json to the existing CLI. The browser compares captured geometry; it does not save Blender files.
+The regular studio lets you choose whole values and export `decisions.json`. The Blender extension opens a fixed browser snapshot and keeps choices in its panel. Both views leave the scene files untouched. Use the native panel or CLI to save a verified merged copy.
 
 ```sh
 polyweft inspect review --decisions decisions.json --output inspected --blender /path/to/blender
@@ -44,7 +59,7 @@ polyweft apply review --decisions decisions.json --output merged.blend \
   --accept-payload-scope --blender /path/to/blender
 ```
 
-Omit decisions for a conflict-free plan. Inspect again after changing choices or branch geometry. Inspection neither saves a scene nor gates apply; native apply separately rechecks exact sources and payload, saves a new file and freshly reopens it. Existing outputs, changed sources, unresolved conflicts and unsupported structure are refused.
+Omit decisions for a conflict-free plan. After changing a choice, [review or restore the recorded values](docs/INTERFERENCE.md#recover-a-changed-choice) even if the edits are filtered. Inspect again after changing choices or branch geometry. Keep the previous folder and run `polyweft compare inspected revised-inspection` before saving. Inspection neither saves a scene nor gates apply; native apply separately rechecks exact sources and payload, saves a new file and freshly reopens it. Existing outputs, changed sources, unresolved conflicts and unsupported structure are refused.
 
 ## Work inside Blender · extension preview
 
@@ -68,7 +83,7 @@ Changing a choice or a monitored source-file property revokes the inspection and
 - Prepare before branching; retain durable identities and unchanged topology. Outside the admitted payload, **everything comes from right**. This is not a whole-scene merge or arbitrary mesh correspondence.
 - Surface inspection covers distinct native target polygon faces in object-local coordinates. Incomplete coverage never establishes separation. Other objects, solid containment, within-face folding, evaluated modifiers, artistic intent and physical tolerances remain outside scope.
 
-The recorded revision ran on installed **Blender 5.1.2**, with 33 native/core Python tests and 13 Node tests passing. Extension verification is recorded separately above. Blender auto-execution is disabled; a trusted executable and trusted artwork are still required.
+The recorded revision ran on installed **Blender 5.1.2**. Its original test counts and artifacts remain in the [revision guide](docs/presentation/README.md). Extension verification is recorded separately above. Blender auto-execution is disabled; a trusted executable and trusted artwork are still required.
 
 [Full original guide](TECHNICAL_GUIDE.md) · [Merge contract](docs/CONTRACT.md) · [Inspection limits](docs/INTERFERENCE.md) · [Original verification](docs/VERIFICATION.md) · [Contributing](CONTRIBUTING.md).
 
